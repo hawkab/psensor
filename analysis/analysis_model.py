@@ -2,6 +2,14 @@
 """Evidence-based, short explanations from the local sampled history."""
 
 
+def cpu_temperature(temps):
+    """Return the hottest Intel package or the AMD control temperature."""
+    if temps.get('Tctl') is not None:
+        return temps['Tctl']
+    return max((value for name, value in temps.items()
+                if name.startswith('Package id ') and value is not None), default=None)
+
+
 def category(name):
     if name.lower().startswith('ldap'): return 'Служба LDAP'
     if name in ('cc1', 'cc1plus', 'gcc', 'g++', 'clang', 'clang++'): return 'Компиляция C/C++'
@@ -32,7 +40,7 @@ def explain(snapshot):
     current = groups(now['processes'], 'cpu')
     recent = groups(snapshot['recent'], 'cpu_seconds')
     cpus = snapshot['logical_cpus']
-    temp = now['hardware']['temps'].get('Tctl')
+    temp = cpu_temperature(now['hardware']['temps'])
     profile = now['hardware'].get('power_profile', now['hardware']['profile'])
     top = current[0] if current else None
     at_peak = groups((snapshot.get('peak') or {}).get('contributors', []), 'cpu_seconds')

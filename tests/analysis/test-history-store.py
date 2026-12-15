@@ -51,3 +51,18 @@ r.close();writer.close();assert not (state/'viewer.json').exists()
 print('PASS: legacy/compact history transition, incremental DB read without duplicates, names, lazy graph series, lease cleanup')
 
 with_state.cleanup()
+
+with tempfile.TemporaryDirectory() as directory:
+    state = Path(directory)
+    writer = monitor.HistoryWriter(state)
+    for i, temps in enumerate(({}, {'Package id 0': 41}, {'Package id 0': 40, 'Package id 1': 45})):
+        writer.add(base + 6*i, 6, dict(counts=[300, 299, 0], activities=[], applications=[],
+                                      hardware=dict(hardware, temps=temps)))
+    writer.close()
+    reader = SnapshotReader(state)
+    full = reader.snapshot(True)
+    assert full['temperature_range'] == (41, 45)
+    assert full['peak']['temperature'] == 45 and full['peak']['ts'] == base + 12
+    assert [row[2:] for row in full['series']] == [[None, None, None], [41, None, None], [45, None, None]]
+    reader.close()
+print('PASS: missing samples and Intel package temperatures in history, peak and graph')

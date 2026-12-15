@@ -1,8 +1,13 @@
 # Background cost and on-demand UI
 
-The collector keeps raw history before the window opens. It samples every two
-seconds; detailed explanation, graphs, journal queries and process inspection
-run only while requested UI is open. Closing all windows exits the UI process.
+The collector keeps raw history before the window opens. The desktop service
+uses `--adaptive` to check CPU activity every two seconds and defer full process
+scans for up to six seconds when CPU usage is below 3%, temperature is below
+60 °C and the viewer is closed. Each sample covers the full elapsed interval.
+The collector uses AMD Tctl or the hottest Intel package. A missing temperature
+keeps the normal two-second cadence. Short-lived processes can exit between scans.
+Graphs, journal queries and process inspection run only while the UI is open.
+Closing all windows exits the analysis UI process.
 Details and Inspector are separate modules imported on demand. One shared reader
 serves visible windows, and the inspector allows one job at a time and closes
 its worker when dismissed.
@@ -22,8 +27,9 @@ sent to AppIndicator again, and the tray slot is never hidden during blinking.
 - Only the first CPU summary line is read. Page size and hwmon paths/labels are
   cached. Power profile uses a persistent D-Bus connection instead of periodic CLI
   processes. No unused per-core frequency reads.
-- SQLite WAL, indexed boot/time, batched transactions: ten seconds with UI closed,
-  two seconds with UI open. A viewer lease expires if UI dies. SIGUSR1 flushes the
+- SQLite WAL uses an index on boot and time. The collector commits on the first
+  sample after 30 seconds with the UI closed and on each sample with it open.
+  A viewer lease expires if the UI exits unexpectedly. SIGUSR1 flushes the
   completed buffer on tray open without extra process sampling. Normal shutdown
   commits outstanding history; disk retention is 24 hours.
 - UI reads only new rows, coalesces refreshes within 250 ms and retains a bounded

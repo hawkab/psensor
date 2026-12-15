@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+from analysis_model import cpu_temperature
 
 HZ = os.sysconf('SC_CLK_TCK')
 NCPU = os.cpu_count() or 1
@@ -113,6 +114,7 @@ class SnapshotReader:
             incoming.sort(key=lambda r:r['ts'])
         for sample in incoming:
             if sample['dt']<=0: continue
+            sample['temperature'] = cpu_temperature(sample['hardware']['temps'])
             for p in sample['activities']: self._name((p[0],p[1]))
             for p in sample['applications']: self._name(tuple(p))
             self.samples.append(sample);self.recent.add(sample);self.last=sample['ts']
@@ -156,23 +158,23 @@ class SnapshotReader:
             recent=[dict(pid=key[0],start=key[1],name=self.names[key],cpu_seconds=seconds,peak=peak,
                 last_seen=last,rss_mb=rss/1024,alive=self._alive(key),average=seconds/max(covered,.001)*100,
                 machine_average=seconds/max(covered,.001)*100/NCPU) for key,seconds,peak,last,rss in totals]
-            valid=[s for s in active if s['hardware']['temps'].get('Tctl') is not None]
+            valid=[s for s in active if s['temperature'] is not None]
             peak=None
             if valid:
-                hot=max(valid,key=lambda s:s['hardware']['temps']['Tctl'])
+                hot=max(valid,key=lambda s:s['temperature'])
                 if self.peak_cache is None or self.peak_cache['ts']!=hot['ts']:
-                    self.peak_cache={'ts':hot['ts'],'temperature':hot['hardware']['temps']['Tctl'],'contributors':self._contributors(hot)}
+                    self.peak_cache={'ts':hot['ts'],'temperature':hot['temperature'],'contributors':self._contributors(hot)}
                 peak=self.peak_cache
                 for p in peak['contributors']: p['alive']=self._alive((p['pid'],p['start']))
             chiplet=[v for s in active for key,v in s['hardware']['temps'].items() if key in ('Tccd1','Tccd2')]
             current=dict(ts=now['ts'],dt=now['dt'],cpu=now['cpu'],hardware=now['hardware'],processes=self._current_rows(now),
                 applications=[dict(pid=p[0],start=p[1],name=self.names[tuple(p)]) for p in now['applications']],journal=self.journal)
             self.cache=dict(version=2,logical_cpus=NCPU,boot_id=BOOT,current=current,recent=recent,covered_seconds=covered,peak=peak,
-                temperature_range=(min(s['hardware']['temps']['Tctl'] for s in valid),max(s['hardware']['temps']['Tctl'] for s in valid)) if valid else None,
+                temperature_range=(min(s['temperature'] for s in valid),hot['temperature']) if valid else None,
                 chiplet_peak=max(chiplet) if chiplet else None)
         self.cache['current']['journal']=self.journal
         if details and 'series' not in self.cache:
-            self.cache['series']=[[s['ts'],s['cpu'],*(s['hardware']['temps'].get(k) for k in ('Tctl','Tccd1','Tccd2'))] for s in self.samples if s['ts']>self.last-WINDOW]
+            self.cache['series']=[[s['ts'],s['cpu'],s['temperature'],*(s['hardware']['temps'].get(k) for k in ('Tccd1','Tccd2'))] for s in self.samples if s['ts']>self.last-WINDOW]
             rows=self.cache['current']['processes'];lines=[]
             if rows: lines.append(f'Основной потребитель сейчас: {rows[0]["name"]} ({rows[0]["cpu"]:.1f}% одного потока)')
             if self.cache['current']['cpu']<12: lines.append('Малая общая загрузка не исключает нагрев отдельных ядер и недавние всплески')

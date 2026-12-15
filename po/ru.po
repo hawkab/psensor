@@ -533,7 +533,7 @@ msgstr "ЦП"
 
 #: src/lib/pgtop2.c:63
 msgid "free memory"
-msgstr "Использование ОЗУ"
+msgstr "Свободно ОЗУ"
 
 #: src/lib/pgtop2.c:64
 msgid "memory"

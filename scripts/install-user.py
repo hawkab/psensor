@@ -33,7 +33,8 @@ def main():
     prefix = args.runtime_prefix.expanduser().resolve()
     binary = prefix / 'bin/psensor'
     analysis = prefix / 'share/psensor-analysis'
-    for file in (binary, analysis / 'heat-monitor.py', analysis / 'load-window.py', analysis / 'icons/psensor_normal.png'):
+    schema = prefix / 'share/glib-2.0/schemas/psensor.gschema.xml'
+    for file in (binary, schema, analysis / 'heat-monitor.py', analysis / 'load-window.py', analysis / 'icons/psensor_normal.png'):
         if not file.is_file():
             parser.error(f'Missing {file}; run configure, make and make install first')
     config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
@@ -58,10 +59,11 @@ WantedBy=graphical-session.target
 ''',
         units / 'psensor-analysis.service': f'''[Unit]
 Description=Compact CPU and temperature history for Psensor
+PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 {systemd_token(analysis / 'heat-monitor.py')}
+ExecStart=/usr/bin/python3 {systemd_token(analysis / 'heat-monitor.py')} --adaptive
 Restart=on-failure
 RestartSec=5
 Nice=10
@@ -69,7 +71,7 @@ NoNewPrivileges=true
 UMask=0077
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
 ''',
         applications / 'psensor.desktop': f'''[Desktop Entry]
 Type=Application
@@ -83,15 +85,22 @@ MimeType=x-scheme-handler/psensor;
 Categories=System;Monitor;
 StartupNotify=true
 ''',
+        # Let the graphical session own startup, including on upgrades.
         config / 'autostart/psensor.desktop': '''[Desktop Entry]
 Type=Application
 Name=Psensor
-Exec=/usr/bin/systemctl --user start psensor-ui.service
-X-GNOME-Autostart-enabled=true
-X-GNOME-Autostart-Delay=30
+Hidden=true
 ''',
     }
     suffix = '.previous-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    # A private runtime prefix is outside GLib's default schema search path.
+    user_schema = data / 'glib-2.0/schemas' / schema.name
+    user_schema.parent.mkdir(parents=True, exist_ok=True)
+    if user_schema.resolve() != schema.resolve():
+        if user_schema.is_symlink() or user_schema.exists():
+            user_schema.rename(user_schema.with_name(user_schema.name + suffix))
+        user_schema.symlink_to(schema)
+    subprocess.run(['glib-compile-schemas', str(user_schema.parent)], check=True)
     for path, content in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists() and path.read_text() != content:
@@ -102,6 +111,9 @@ X-GNOME-Autostart-Delay=30
     if not args.no_register:
         subprocess.run(['update-desktop-database', str(applications)], check=True)
         subprocess.run(['xdg-mime', 'default', 'psensor.desktop', 'x-scheme-handler/psensor'], check=True)
+        old_start = units / 'default.target.wants/psensor-analysis.service'
+        if old_start.is_symlink() and old_start.resolve() == (units / old_start.name).resolve():
+            old_start.unlink()
         subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
         subprocess.run(['systemctl', '--user', 'enable', 'psensor-analysis.service', 'psensor-ui.service'], check=True)
         if args.start:

@@ -9,12 +9,14 @@ import signal
 import sqlite3
 import threading
 import time
+from analysis_model import cpu_temperature
 
 STATE = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'psensor-analysis'
 HZ = os.sysconf('SC_CLK_TCK')
 PAGE_KIB = os.sysconf('SC_PAGE_SIZE') // 1024
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 INTERVAL = 2.0
+IDLE_INTERVAL = 6.0
 
 def read(path, default=''):
     try:
@@ -93,9 +95,11 @@ class Hardware:
         self.paths.clear()
         for root in Path('/sys/class/hwmon').glob('hwmon*'):
             name = read(root / 'name')
-            if name == 'k10temp':
+            if name in ('k10temp', 'coretemp'):
                 for p in root.glob('temp*_input'):
                     label = read(p.with_name(p.name.replace('_input', '_label')), p.stem)
+                    if name == 'coretemp' and not label.startswith('Package id '):
+                        continue
                     self.paths.append(('temp', str(p), label, name))
             for p in root.glob('fan*_input'):
                 label = read(p.with_name(p.name.replace('_input', '_label')), p.stem.replace('_input', ''))
@@ -167,14 +171,14 @@ class HistoryWriter:
             if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='samples'").fetchone():
                 self.db.execute('DELETE FROM samples WHERE ts < ?', (cutoff,))
             self.pruned = now
-        if now - self.committed >= 10 or now < self.lease_until:
+        if now - self.committed >= 30 or now < self.lease_until:
             self.db.commit(); self.committed = now
 
     def close(self):
         self.db.commit(); self.db.close()
 
 
-def run(count=0):
+def run(count=0, adaptive=False):
     writer = HistoryWriter(STATE); hardware = Hardware()
     oldcpu, oldprocs, oldmono = machine_cpu(), processes(), time.monotonic()
     olduptime = float(read('/proc/uptime').split()[0])
@@ -191,15 +195,28 @@ def run(count=0):
     signal.signal(signal.SIGTERM, terminate); signal.signal(signal.SIGINT, terminate)
     signal.signal(signal.SIGUSR1, flush_requested)
     deadline = oldmono + INTERVAL
+    quiet = False
     try:
         while not stop and (not count or iteration < count):
             wake.wait(max(0, deadline - time.monotonic())); wake.clear()
             if stop: break
             if requested:
                 writer.db.commit(); writer.committed = time.monotonic(); requested = False
+                quiet = False
             if time.monotonic() < deadline: continue
             mono = time.monotonic(); dt = mono - oldmono
-            cpu, procs = machine_cpu(), processes(); ts = time.time()
+            cpu = machine_cpu()
+            counts = [cpu[i] - oldcpu[i] for i in range(3)]
+            total, idle, wait = counts
+            busy = total - idle - max(0, wait)
+            low_load = total > 0 and busy < total * 0.03
+            # Keep checking total CPU every two seconds, even when skipping
+            # expensive per-process scans while the history window is closed.
+            if quiet and low_load and dt < IDLE_INTERVAL and mono >= writer.lease_until:
+                deadline = min(mono + INTERVAL, oldmono + IDLE_INTERVAL)
+                continue
+            procs = processes()
+            ts = time.time()
             activities, applications = [], []
             for key, (ticks, comm, rss_kib) in procs.items():
                 delta = max(0, ticks - oldprocs[key][0]) if key in oldprocs else (ticks if key[1] / HZ >= olduptime else 0)
@@ -210,8 +227,10 @@ def run(count=0):
                         writer.name(key, labels[key], ts)
                     if app and labels[key].startswith(('Gradle', 'Эмулятор', 'QEMU')): applications.append(list(key))
                 if delta: activities.append([*key, delta, rss_kib])
-            payload = {'counts': [cpu[i] - oldcpu[i] for i in range(3)], 'activities': activities,
+            payload = {'counts': counts, 'activities': activities,
                        'hardware': hardware.sample(), 'applications': applications}
+            temperature = cpu_temperature(payload['hardware']['temps'])
+            quiet = adaptive and low_load and temperature is not None and temperature < 60
             if iteration % 150 == 0:
                 labels = {k:v for k,v in labels.items() if k in procs}
                 writer.db.executemany('UPDATE process_names SET last_seen=? WHERE boot=? AND pid=? AND start=?', [(ts,BOOT,*k) for k in labels])
@@ -225,4 +244,6 @@ def run(count=0):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--samples', type=int, default=0)
-    args = parser.parse_args(); run(args.samples)
+    parser.add_argument('--adaptive', action='store_true',
+                        help='Reduce process scans while cool, idle and outside the history view')
+    args = parser.parse_args(); run(args.samples, args.adaptive)

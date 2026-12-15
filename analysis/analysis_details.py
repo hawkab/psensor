@@ -3,6 +3,7 @@
 import datetime
 import math
 from gi.repository import Gtk, Gdk, GLib
+from analysis_model import cpu_temperature
 from ui_common import stamp, label, update_rows, Inspector
 
 class HistoryGraph(Gtk.DrawingArea):
@@ -82,7 +83,7 @@ class DetailsWindow(Gtk.ApplicationWindow):
         self.temp = label('—', 'big-value')
         self.cpu_sub = label('', 'muted')
         self.temp_sub = label('', 'muted')
-        for title, value, sub in [('Загрузка ЦП', self.cpu, self.cpu_sub), ('Температура ЦП · Tctl', self.temp, self.temp_sub)]:
+        for title, value, sub in [('Загрузка ЦП', self.cpu, self.cpu_sub), ('Температура ЦП', self.temp, self.temp_sub)]:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             box.get_style_context().add_class('metric-card')
             box.pack_start(label(title, 'section-title'), False, False, 0)
@@ -92,11 +93,11 @@ class DetailsWindow(Gtk.ApplicationWindow):
         content.pack_start(cards, False, False, 0)
         self.cpu_graph, self.temp_graph = HistoryGraph(), HistoryGraph(True)
         graphs = Gtk.Box(spacing=12)
-        for title, graph in [('Загрузка всех потоков', self.cpu_graph), ('Tctl / Tccd1 / Tccd2', self.temp_graph)]:
+        for title, graph in [('Загрузка всех потоков', self.cpu_graph), ('Температура ЦП', self.temp_graph)]:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             heading = label(title, 'section-title')
             if graph.temperature:
-                heading.set_markup('<span foreground="#faa340">Tctl</span> / <span foreground="#e66170">Tccd1</span> / <span foreground="#8ca8f5">Tccd2</span>')
+                self.temp_heading = heading
             box.pack_start(heading, False, False, 0)
             box.pack_start(graph, False, False, 0)
             graphs.pack_start(box, True, True, 0)
@@ -208,7 +209,12 @@ class DetailsWindow(Gtk.ApplicationWindow):
             self.status.set_text(('Данные устарели — проверь сервис записи. ' if stale else 'Обновлено ') + stamp(now['ts']) + f' · собрано {s["covered_seconds"]/60:.1f} мин истории')
             self.cpu.set_text(f'{now["cpu"]:.1f}%')
             self.cpu_sub.set_text(f'От всех {s["logical_cpus"]} логических потоков')
-            temp = now['hardware']['temps'].get('Tctl')
+            temps = now['hardware']['temps']
+            temp = cpu_temperature(temps)
+            if 'Tctl' in temps:
+                self.temp_heading.set_markup('<span foreground="#faa340">Tctl</span> / <span foreground="#e66170">Tccd1</span> / <span foreground="#8ca8f5">Tccd2</span>')
+            elif temp is not None:
+                self.temp_heading.set_markup('<span foreground="#faa340">Температура процессора · Package</span>')
             self.temp.set_text(f'{temp:.1f} °C' if temp is not None else '—')
             peak = s.get('peak')
             self.temp_sub.set_text(f'Пик {peak["temperature"]:.1f} °C · {stamp(peak["ts"])}' if peak else 'Пик пока не измерен')

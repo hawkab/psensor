@@ -5,7 +5,7 @@ sys.path.insert(0, str(ROOT / 'analysis'))
 import copy
 import sys
 
-from analysis_model import explain
+from analysis_model import cpu_temperature, explain
 
 def row(name,cpu=0,seconds=0,peak=0,pid=1):
     return dict(name=name,cpu=cpu,cpu_seconds=seconds,peak=peak,pid=pid,start=1,rss=0,alive=False)
@@ -16,6 +16,12 @@ base=dict(logical_cpus=32,current=dict(cpu=2,ts=1000,processes=[row('Эмуля�
     recent=[row('ldap(3)',seconds=400,peak=20),row('Gradle',seconds=180,peak=350)],
     peak=dict(contributors=[row('Gradle',seconds=50,peak=350)]))
 result=explain(base)
+assert cpu_temperature({}) is None
+assert cpu_temperature({'Core 0': 90, 'Package id 0': None}) is None
+assert cpu_temperature({'Tctl': 70, 'Tccd1': 76}) == 70
+intel=copy.deepcopy(base)
+intel['current']['hardware']['temps']={'Package id 0': 41, 'Package id 1': 45, 'Core 0': 53}
+assert explain(intel)['temp'] == 45
 assert result['headline']=='Недавно работала сборка Gradle'
 assert 'почти не нагружает' in result['recent_text'] and result['emulator_count']==3
 assert result['temperature_range']==(62,76) and result['chiplet_peak']==91

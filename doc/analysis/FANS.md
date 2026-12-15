@@ -1,8 +1,19 @@
-# Optional IT8689 tachometer monitoring
+# Fan speed monitoring
 
 Psensor already reads RPM from libsensors; the collector reads `fan*_input`
 through hwmon. When firmware controls fan speed but no RPM sensor appears,
 the missing part may be a Super I/O kernel driver.
+
+## IT8613E
+
+On an Intel N95 mini PC running Linux 7.3, the stock `it87` module reported an
+unsupported chip. The [Linux IT8613E change](https://github.com/torvalds/linux/commit/600a85f556b783b5c619c4b6a576d5b2471be1ca)
+backported through DKMS exposed `fan2_input`. Both Psensor and the history
+viewer displayed its RPM after reboot. Firmware retained control of the fan.
+Check `sensors` for current readings before considering a driver change.
+The Psensor installer leaves kernel modules untouched.
+
+## IT8689
 
 On a Gigabyte **B650 AORUS ELITE AX / IT8689**, the stock driver did not expose
 the fans. The unmodified [frankcrawford/it87](https://github.com/frankcrawford/it87)
